@@ -1,0 +1,108 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Donkey – Card Game</title>
+<style>
+:root{--bg:#f4f1ea;--fg:#1d1d1b;--card:#fff;--ac:#1b6b4a;--mut:#6b6b66;--red:#c62828;--line:#d8d4c8;--tb:#e3eadf}
+@media(prefers-color-scheme:dark){:root{--bg:#14211b;--fg:#eee;--card:#26332c;--ac:#4cc38a;--mut:#9aa8a0;--red:#ff7b7b;--line:#33443b;--tb:#1b2e24}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding:12px;max-width:760px;margin:auto}
+h1,h2{margin:.3em 0}button,input{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);margin:3px 0}
+button{cursor:pointer}button.pri{background:var(--ac);color:#fff;border-color:var(--ac)}button:disabled{opacity:.4}
+input{width:100%}.m,small{color:var(--mut)}.code{letter-spacing:4px;font-size:1.4em;color:var(--ac)}
+.pl{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 10px;font-size:14px}
+.chip.t{border-color:var(--ac);box-shadow:0 0 0 2px var(--ac)}
+.table{min-height:110px;background:var(--tb);border-radius:14px;padding:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.tc{text-align:center;font-size:12px}.hand{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.c{width:52px;height:74px;border-radius:8px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;opacity:.55}
+.c.ok{opacity:1;border:2px solid var(--ac);cursor:pointer}.c.r{color:var(--red)}.tc .c{opacity:1}
+.msg{font-weight:600;min-height:1.4em}.row{display:flex;gap:8px}.row>*{flex:1}
+details{margin-top:14px;font-size:14px}
+</style></head><body>
+<h1>🫏 Donkey</h1><div id="app"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const SY={S:'♠',C:'♣',H:'♥',D:'♦'},RK={14:'A',13:'K',12:'Q',11:'J'};
+const rk=c=>+c.slice(1),su=c=>c[0],lab=c=>(RK[rk(c)]||rk(c))+SY[su(c)];
+const PEN=[];for(let r=14;r>=2;r--)for(const s of 'SCHD')PEN.push(s+r);
+const legal=(h,l,c)=>!l||su(c)===l||!h.some(x=>su(x)===l);
+let G=null,peer,conn,me=0,isHost=false,bt;
+
+/* ---------- HOST (authoritative game logic) ---------- */
+function addP(name,c,bot){if(G.pl.length>=30)return -1;G.pl.push({name:name||'Player',conn:c,bot,hand:[]});return G.pl.length-1}
+function view(i){return{ph:G.phase,code:G.code,me:i,turn:G.turn,lead:G.lead,trick:G.trick,msg:G.msg,loser:G.loser,hand:G.pl[i].hand,
+ pl:G.pl.map((p,k)=>({n:p.name,k:p.hand.length,pen:Object.keys(G.pen).filter(c=>G.pen[c]===k)}))}}
+function cast(){G.pl.forEach((p,i)=>{if(i===0)render(view(0));else if(p.conn&&p.conn.open)p.conn.send(view(i))});
+ clearTimeout(bt);if(G.phase==='play'&&G.pl[G.turn].bot)bt=setTimeout(bot,900)}
+function hostRoom(name){isHost=true;G={pl:[],pen:{},phase:'lobby',loser:null,n:0,trick:[],part:[],turn:0,lead:null,msg:''};
+ const code=Math.random().toString(36).slice(2,6).toUpperCase();peer=new Peer('donkeygame-'+code);
+ peer.on('open',()=>{G.code=code;me=addP(name);cast()});
+ peer.on('connection',c=>{c.on('data',m=>onMsg(c,m));c.on('close',()=>drop(c))});
+ peer.on('error',e=>alert('Network error: '+e.type+'. Try again.'))}
+function onMsg(c,m){if(m.t==='join'){if(G.phase!=='lobby')return c.send({t:'err',m:'Game already started'});
+  const i=addP(m.n,c);if(i<0)return c.send({t:'err',m:'Room full (30 max)'});c.pi=i;cast()}
+ else if(m.t==='play')play(c.pi,m.c)}
+function drop(c){const i=G.pl.findIndex(p=>p.conn===c);if(i<0)return;
+ if(G.phase==='lobby'){G.pl.splice(i,1);G.pl.forEach((p,k)=>{if(p.conn)p.conn.pi=k})}
+ else{G.pl[i].bot=true;G.pl[i].name+=' (bot)'}cast()}
+function addBot(){addP('Bot '+G.pl.length,null,true);cast()}
+function deal(){const n=G.pl.length,cap=Math.ceil(52/n),all=[];
+ for(const s of 'SCHD')for(let r=2;r<=14;r++)all.push(s+r);
+ const d=all.filter(c=>!(c in G.pen));
+ for(let i=d.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[d[i],d[j]]=[d[j],d[i]]}
+ G.pl.forEach((p,i)=>p.hand=Object.keys(G.pen).filter(c=>G.pen[c]===i));
+ let i=0,miss=0;while(d.length){const p=G.pl[i%n];if(p.hand.length<cap||miss>=n){p.hand.push(d.pop());miss=0}else miss++;i++}
+ G.n++;const s=G.loser!=null?G.loser:G.pl.findIndex(p=>p.hand.includes('S14'));
+ G.msg='Game '+G.n+' – '+G.pl[s].name+' starts.';begin(s)}
+function begin(s){const n=G.pl.length;G.part=[];
+ for(let k=0;k<n;k++){const x=(s+k)%n;if(G.pl[x].hand.length)G.part.push(x)}
+ G.turn=G.part[0];G.trick=[];G.lead=null;G.phase='play';cast()}
+function play(i,c){if(G.phase!=='play'||G.turn!==i)return;const p=G.pl[i];
+ if(!p.hand.includes(c)||!legal(p.hand,G.lead,c))return;
+ p.hand.splice(p.hand.indexOf(c),1);G.trick.push({p:i,c});if(!G.lead)G.lead=su(c);
+ if(su(c)!==G.lead)return resolve(true);
+ if(G.trick.length===G.part.length)return resolve(false);
+ G.turn=G.part[G.trick.length];G.msg='';cast()}
+function resolve(pick){G.phase='wait';
+ const hi=G.trick.filter(t=>su(t.c)===G.lead).sort((a,b)=>rk(b.c)-rk(a.c))[0].p,w=G.pl[hi];
+ G.msg=pick?w.name+' had the highest '+SY[G.lead]+' and picks up '+G.trick.length+' cards!':'Everyone followed suit. Cards set aside. '+w.name+' was highest.';
+ cast();
+ setTimeout(()=>{if(pick)w.hand.push(...G.trick.map(t=>t.c));G.trick=[];
+  const act=G.pl.map((p,i)=>i).filter(i=>G.pl[i].hand.length);
+  if(act.length<=1)return endGame(act.length?act[0]:hi);
+  let s=hi;while(!G.pl[s].hand.length)s=(s+1)%G.pl.length;begin(s)},2200)}
+function endGame(l){G.loser=l;const h=G.pen.S14;
+ if(h===l){const nx=PEN.find(c=>!(c in G.pen));if(nx)G.pen[nx]=l}else G.pen.S14=l;
+ G.phase='over';G.msg=G.pl[l].name+" is the Donkey this game! 🫏";cast()}
+function bot(){const i=G.turn,p=G.pl[i];if(G.phase!=='play'||!p.bot)return;
+ const ok=p.hand.filter(c=>legal(p.hand,G.lead,c)).sort((a,b)=>rk(a)-rk(b));
+ const fol=!G.lead||ok.some(c=>su(c)===G.lead);play(i,fol?ok[0]:ok[ok.length-1])}
+
+/* ---------- CLIENT ---------- */
+function joinRoom(name,code){peer=new Peer();
+ peer.on('open',()=>{const c=peer.connect('donkeygame-'+code.toUpperCase().trim());
+  c.on('open',()=>{conn=c;c.send({t:'join',n:name})});
+  c.on('data',m=>m.t==='err'?alert(m.m):render(m));c.on('close',()=>alert('Disconnected from host'))});
+ peer.on('error',e=>alert('Could not connect ('+e.type+'). Check the code.'))}
+function go(c){isHost?play(0,c):conn.send({t:'play',c})}
+
+/* ---------- UI ---------- */
+const cardH=(c,ok)=>`<div class="c ${'HD'.includes(su(c))?'r':''} ${ok?'ok':''}" ${ok?`onclick="go('${c}')"`:''}>${lab(c)}</div>`;
+function home(){$('app').innerHTML=`<input id="nm" placeholder="Your name" maxlength="14">
+<div class="row"><button class="pri" onclick="hostRoom($('nm').value)">Create room</button></div>
+<div class="row"><input id="cd" placeholder="Room code" maxlength="4"><button onclick="joinRoom($('nm').value,$('cd').value)">Join</button></div>
+<details><summary>Rules</summary><p>3–30 players, one 52-card deck. Rank high→low: A K Q J 10…2. Ace of ♠ holder starts game 1.</p>
+<p>Follow the lead suit if you can. If you can't, play any card: the round ends and the player with the highest lead-suit card picks up all cards and leads next. If everyone follows suit, cards are set aside and the highest leads next.</p>
+<p>Empty your hand to be safe. The last player holding cards loses and starts the next game.</p>
+<p>Penalty cards (order A♠ A♣ A♥ A♦ K♠…): a new loser takes A♠ from its holder; the same loser again gains the next card. Holders keep penalty cards in their hand and are dealt fewer cards.</p></details>`}
+function render(v){const A=$('app');
+ if(v.ph==='lobby'){A.innerHTML=`<h2>Room <span class="code">${v.code}</span></h2><p class="m">Share this code. ${v.pl.length}/30 players (need 3+)</p>
+ <div class="pl">${v.pl.map(p=>`<span class="chip">${esc(p.n)}</span>`).join('')}</div>`+
+ (isHost?`<button onclick="addBot()">+ Bot</button> <button class="pri" ${v.pl.length<3?'disabled':''} onclick="deal()">Start game</button>`:'<p class="m">Waiting for host to start…</p>');return}
+ const my=v.turn===v.me&&v.ph==='play';
+ const h=[...v.hand].sort((a,b)=>'SCHD'.indexOf(su(a))-'SCHD'.indexOf(su(b))||rk(b)-rk(a));
+ A.innerHTML=`<div class="pl">${v.pl.map((p,i)=>`<div class="chip ${i===v.turn&&v.ph==='play'?'t':''}">${esc(p.n)}${i===v.me?' (you)':''}<br><small>${p.k} cards${p.pen.length?' · penalty '+p.pen.map(lab).join(' '):''}</small></div>`).join('')}</div>
+ <div class="table">${v.trick.length?v.trick.map(t=>`<div class="tc">${cardH(t.c)}${esc(v.pl[t.p].n)}</div>`).join(''):'<span class="m">Table empty</span>'}</div>
+ <p class="msg">${esc(v.msg)}</p>
+ <p class="m">${v.ph==='over'?'':my?(v.lead?'Your turn – follow '+SY[v.lead]+' if you can':'Your turn – lead any card'):'Waiting for '+esc(v.pl[v.turn].n)+'…'}</p>
+ <div class="hand">${h.map(c=>cardH(c,my&&legal(v.hand,v.lead,c))).join('')}</div>`+
+ (v.ph==='over'?(isHost?'<button class="pri" onclick="deal()">Next game</button>':'<p class="m">Waiting for host to start next game…</p>'):'')}
+home();
+</script></body></html>
